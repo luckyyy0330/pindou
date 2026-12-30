@@ -1,0 +1,31 @@
+# Dependencies
+node_modules
+.pnp
+.pnp.pnp
+
+# Build outputs
+dist
+dist-ssr
+*.local
+*.tsbuildinfo
+
+# Secrets & Environment Variables (严禁提交 API Key)
+.env
+.env.local
+.env.*.local
+
+# Android / Capacitor build artifacts
+android/.gradle
+android/build
+android/app/build
+android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json

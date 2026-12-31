@@ -1,6 +1,22 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BeadPattern, BeadUsageItem } from '../types/bead';
 import { lookupColor, PALETTE_META } from '../data/palettes';
 import { getContrastTextColor } from './colorMath';
+
+interface NativeExportPluginApi {
+  saveImage(options: {
+    base64: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ location: string }>;
+  saveTextFile(options: {
+    content: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ location: string }>;
+}
+
+const NativeExport = registerPlugin<NativeExportPluginApi>('NativeExport');
 
 /** 生成可直接复制到微信/淘宝配豆的纯文本清单 */
 export function buildUsageText(
@@ -28,14 +44,34 @@ export function buildUsageText(
 }
 
 /** 导出高清带行列标尺、色号与底部用量统计表的 PNG 图纸 */
-export function exportPatternPng(pattern: BeadPattern, items: BeadUsageItem[], totalBeads: number): void {
-  // 原图保真模式：直接下载原图（不重画破坏清晰度）
+export async function exportPatternPng(
+  pattern: BeadPattern,
+  items: BeadUsageItem[],
+  totalBeads: number
+): Promise<string> {
+  const safeName = pattern.name.replace(/[\\/:*?"<>|]/g, '_') || '拼豆图纸';
+
+  // 原图保真模式：直接保存高清原图（不重画破坏清晰度）
   if (pattern.kind === 'image' && pattern.sourceImage) {
+    const isPng = pattern.sourceImage.startsWith('data:image/png');
+    const mimeType = isPng ? 'image/png' : 'image/jpeg';
+    const ext = isPng ? 'png' : 'jpg';
+    const filename = `${safeName}_${totalBeads}颗.${ext}`;
+
+    if (Capacitor.isNativePlatform()) {
+      const res = await NativeExport.saveImage({
+        base64: pattern.sourceImage,
+        filename,
+        mimeType,
+      });
+      return `已保存到 ${res.location}`;
+    }
+
     const link = document.createElement('a');
-    link.download = `${pattern.name.replace(/[\\/:*?"<>|]/g, '_')}_${totalBeads}颗.jpg`;
+    link.download = filename;
     link.href = pattern.sourceImage;
     link.click();
-    return;
+    return '已下载高清原图（请到手机「下载」目录查看）';
   }
 
   const cellSize = pattern.width > 60 || pattern.height > 60 ? 28 : 36;
@@ -59,7 +95,7 @@ export function exportPatternPng(pattern: BeadPattern, items: BeadUsageItem[], t
   canvas.width = totalW;
   canvas.height = totalH;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) throw new Error('无法生成图纸画布');
 
   // 暖白纸张底色
   ctx.fillStyle = '#FFFBF7';
@@ -221,19 +257,44 @@ export function exportPatternPng(pattern: BeadPattern, items: BeadUsageItem[], t
     });
   }
 
+  const filename = `${safeName}_${totalBeads}颗.png`;
+  const dataUrl = canvas.toDataURL('image/png');
+
+  if (Capacitor.isNativePlatform()) {
+    const res = await NativeExport.saveImage({
+      base64: dataUrl,
+      filename,
+      mimeType: 'image/png',
+    });
+    return `已保存到 ${res.location}`;
+  }
+
   const link = document.createElement('a');
-  link.download = `${pattern.name.replace(/[\\/:*?"<>|]/g, '_')}_${totalBeads}颗.png`;
-  link.href = canvas.toDataURL('image/png');
+  link.download = filename;
+  link.href = dataUrl;
   link.click();
+  return '已下载高清带用量表 PNG（请到「下载」目录查看）';
 }
 
 /** 触发 JSON 文件下载（完整数据备份） */
-export function downloadJsonBackup(data: unknown, filename: string): void {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+export async function downloadJsonBackup(data: unknown, filename: string): Promise<string> {
+  const jsonText = JSON.stringify(data, null, 2);
+
+  if (Capacitor.isNativePlatform()) {
+    const res = await NativeExport.saveTextFile({
+      content: jsonText,
+      filename,
+      mimeType: 'application/json',
+    });
+    return `已保存到 ${res.location}`;
+  }
+
+  const blob = new Blob([jsonText], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+  return '已导出备份文件（请到「下载」目录查看）';
 }

@@ -133,7 +133,7 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   }, []);
 
   // 按当前用户空间自动持久化到本地
@@ -587,7 +587,7 @@ export default function App() {
     showToast('已删除图纸');
   };
 
-  const handleExportBackup = () => {
+  const handleExportBackup = async () => {
     const payload: AppBackupData = {
       version: 1,
       exportedAt: Date.now(),
@@ -595,8 +595,15 @@ export default function App() {
       inventory,
       records,
     };
-    downloadJsonBackup(payload, `豆账本备份_${new Date().toISOString().slice(0, 10)}.json`);
-    showToast('已导出备份文件');
+    try {
+      const msg = await downloadJsonBackup(
+        payload,
+        `豆账本备份_${new Date().toISOString().slice(0, 10)}.json`
+      );
+      showToast(msg);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '导出备份失败');
+    }
   };
 
   const handleImportBackup = async (file: File) => {
@@ -924,10 +931,18 @@ export default function App() {
               )}
 
               <button
-                onClick={() => {
-                  exportPatternPng(activePattern, summary.items, summary.totalBeads);
+                onClick={async () => {
                   setMoreMenuOpen(false);
-                  showToast(isImagePattern ? '已保存高清原图' : '已导出高清带用量表 PNG');
+                  try {
+                    const msg = await exportPatternPng(
+                      activePattern,
+                      summary.items,
+                      summary.totalBeads
+                    );
+                    showToast(msg);
+                  } catch (err) {
+                    showToast(err instanceof Error ? err.message : '导出图纸失败');
+                  }
                 }}
                 className="flex w-full items-center gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-800 active:bg-slate-100"
               >

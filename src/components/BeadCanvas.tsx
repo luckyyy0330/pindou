@@ -84,7 +84,7 @@ export const BeadCanvas: React.FC<BeadCanvasProps> = ({
   viewRef.current = { zoom, offset };
 
   const baseCellSize = 28;
-  const rulerSize = 22;
+  const rulerSize = 18;
 
   const completedSet = useMemo(() => new Set(completedCodes), [completedCodes]);
   const brushColor = useMemo(
@@ -99,7 +99,7 @@ export const BeadCanvas: React.FC<BeadCanvasProps> = ({
     if (rect.width === 0 || rect.height === 0) return;
     const contentW = pattern.width * baseCellSize + rulerSize * 2;
     const contentH = pattern.height * baseCellSize + rulerSize * 2;
-    const pad = 28;
+    const pad = 12;
     const nextZoom = Math.min(
       2.4,
       Math.max(0.22, Math.min((rect.width - pad) / contentW, (rect.height - pad) / contentH))
@@ -162,8 +162,9 @@ export const BeadCanvas: React.FC<BeadCanvasProps> = ({
     ctx.fill();
     ctx.restore();
 
-    const shouldDrawText = showCodes && cellPx >= 16;
-    const fontSize = Math.max(8, Math.min(13, Math.floor(cellPx * 0.34)));
+    // 不放大也直接清晰显示色号（适配手机高分屏，maxWidth 限制防止 3 位色号越界）
+    const shouldDrawText = showCodes && cellPx >= 3.5;
+    const fontSize = Math.max(3, Math.min(13, cellPx * 0.45));
     ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -231,7 +232,7 @@ export const BeadCanvas: React.FC<BeadCanvasProps> = ({
 
         if (shouldDrawText && !isDimmed && !beadStyle) {
           ctx.fillStyle = getContrastTextColor(hex);
-          ctx.fillText(code, cx + cellPx / 2, cy + cellPx / 2 + 0.5);
+          ctx.fillText(code, cx + cellPx / 2, cy + cellPx / 2 + 0.3, cellPx * 0.92);
         }
       }
     }
@@ -252,7 +253,7 @@ export const BeadCanvas: React.FC<BeadCanvasProps> = ({
       } else if (x % 5 === 0) {
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 0.95;
-      } else if (cellPx >= 9) {
+      } else if (cellPx >= 5) {
         ctx.strokeStyle = 'rgba(15,23,42,0.09)';
         ctx.lineWidth = 0.6;
       } else {
@@ -276,7 +277,7 @@ export const BeadCanvas: React.FC<BeadCanvasProps> = ({
       } else if (y % 5 === 0) {
         ctx.strokeStyle = '#94a3b8';
         ctx.lineWidth = 0.95;
-      } else if (cellPx >= 9) {
+      } else if (cellPx >= 5) {
         ctx.strokeStyle = 'rgba(15,23,42,0.09)';
         ctx.lineWidth = 0.6;
       } else {

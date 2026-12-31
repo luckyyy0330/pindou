@@ -9,6 +9,7 @@ import {
   PackageMinus,
   Plus,
   Sparkles,
+  User,
   X,
 } from 'lucide-react';
 import { BeadPattern, ConsumptionRecord, InventoryMap, PaletteId } from '../types/bead';
@@ -85,6 +86,9 @@ export const PatternThumb: React.FC<{
 interface PatternGalleryViewProps {
   patterns: BeadPattern[];
   inventory: InventoryMap;
+  username?: string | null;
+  synced?: boolean;
+  onOpenAccount: () => void;
   onOpenPattern: (id: string) => void;
   onPickImageFile: (file: File) => void;
   onCreateBlank: (name: string, width: number, height: number, paletteId: PaletteId) => void;
@@ -93,6 +97,9 @@ interface PatternGalleryViewProps {
 export const PatternGalleryView: React.FC<PatternGalleryViewProps> = ({
   patterns,
   inventory,
+  username,
+  synced,
+  onOpenAccount,
   onOpenPattern,
   onPickImageFile,
   onCreateBlank,
@@ -152,6 +159,27 @@ export const PatternGalleryView: React.FC<PatternGalleryViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              onClick={onOpenAccount}
+              title={username ? `当前账号：${username}` : '登录云同步账号'}
+              className="relative flex h-10 w-10 items-center justify-center rounded-full bg-white text-slate-700 shadow-xs active:scale-95"
+            >
+              {username ? (
+                <span className="text-xs font-black uppercase text-slate-900">
+                  {username.slice(0, 1)}
+                </span>
+              ) : (
+                <User className="h-4 w-4 text-slate-500" />
+              )}
+              {username && (
+                <span
+                  className={`absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white ${
+                    synced ? 'bg-emerald-500' : 'bg-amber-400'
+                  }`}
+                />
+              )}
+            </button>
+
             <button
               onClick={() => setBlankSheetOpen(true)}
               title="新建空白画布"

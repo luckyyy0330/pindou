@@ -1,5 +1,6 @@
 import { MARD_291 } from '../data/palettes';
 import { parseUsageTextToMap } from './legendOcr';
+import { loadAuthSession } from './storage';
 
 const AI_CONFIG_KEY = 'pindou_studio_ai_vision_config_v1';
 const VALID_MARD_SET = new Set(MARD_291.map((c) => c.code.toUpperCase()));
@@ -150,14 +151,19 @@ export async function recognizePatternWithAi(
 ): Promise<{ title?: string; usage: Record<string, number> }> {
   const dataUrl = imageToVisionDataUrl(image, 1400);
 
-  // 1. 优先尝试云端免 Key 转发接口（Cloudflare Pages Function）
+  // 1. 优先尝试云端免 Key 转发接口（自动携带登录 Token）
   const apiBase = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, '') ?? '';
   const proxyUrl = `${apiBase}/api/recognize`;
+  const session = loadAuthSession();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`;
+  }
 
   try {
     const proxyRes = await fetch(proxyUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ imageDataUrl: dataUrl }),
     });
 
@@ -166,14 +172,16 @@ export async function recognizePatternWithAi(
       if (json.content) {
         return parseModelContent(json.content);
       }
+    } else if (proxyRes.status === 401) {
+      const errJson = (await proxyRes.json().catch(() => null)) as { message?: string } | null;
+      throw new Error(errJson?.message || '云端识图失败：请先登录账号后再使用');
     } else if (proxyRes.status !== 404 && proxyRes.status !== 503 && proxyRes.status !== 405) {
       // 服务端已配置但模型调用报错，直接反馈给用户
       const errJson = (await proxyRes.json().catch(() => null)) as { message?: string } | null;
       throw new Error(errJson?.message || `云端识图失败 (${proxyRes.status})`);
     }
   } catch (err) {
-    // 如果是明确的云端业务错误则直接抛出；若是本地 dev 环境 404/网络不可达则继续尝试本地 Key
-    if (err instanceof Error && err.message.includes('云端识图失败')) {
+    if (err instanceof Error && (err.message.includes('云端识图失败') || err.message.includes('请先登录'))) {
       throw err;
     }
   }

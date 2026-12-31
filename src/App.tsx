@@ -33,15 +33,22 @@ import {
 import { buildUsageText, downloadJsonBackup, exportPatternPng } from './utils/exportHelper';
 import {
   AppBackupData,
+  AuthSession,
+  hasLocalGuestData,
   loadActivePatternId,
+  loadAuthSession,
+  loadGuestMode,
   loadInventory,
   loadPatterns,
   loadRecords,
   saveActivePatternId,
+  saveAuthSession,
+  saveGuestMode,
   saveInventory,
   savePatterns,
   saveRecords,
 } from './utils/storage';
+import { logoutAccount, pullCloudData, pushCloudData } from './utils/cloudApi';
 import { BeadCanvas } from './components/BeadCanvas';
 import { ReferenceViewer } from './components/ReferenceViewer';
 import { StatsPanel } from './components/StatsPanel';
@@ -49,18 +56,43 @@ import { ImportModal } from './components/ImportModal';
 import { ColorPickerModal } from './components/ColorPickerModal';
 import { PatternGalleryView, SummaryCalculatorView } from './components/PatternLibraryModal';
 import { InventoryView } from './components/InventoryModal';
+import { AccountSheet, AuthScreen, SyncState } from './components/AuthView';
 
 type HomeTab = 'gallery' | 'summary' | 'inventory';
 
 export default function App() {
-  const [patterns, setPatterns] = useState<BeadPattern[]>(() => loadPatterns());
+  // 账号会话与游客状态
+  const [authSession, setAuthSession] = useState<AuthSession | null>(() => loadAuthSession());
+  const [guestChosen, setGuestChosen] = useState<boolean>(() => loadGuestMode());
+  const [showAuthScreen, setShowAuthScreen] = useState<boolean>(
+    () => !loadAuthSession() && !loadGuestMode()
+  );
+  const [accountSheetOpen, setAccountSheetOpen] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>('idle');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+
+  const currentUserId = authSession?.user.id ?? null;
+
+  // 按当前登录用户隔离加载本地缓存
+  const [patterns, setPatterns] = useState<BeadPattern[]>(() =>
+    loadPatterns(loadAuthSession()?.user.id ?? null)
+  );
   const [activeId, setActiveId] = useState<string>(() => {
-    const saved = loadActivePatternId();
-    const list = loadPatterns();
+    const uid = loadAuthSession()?.user.id ?? null;
+    const saved = loadActivePatternId(uid);
+    const list = loadPatterns(uid);
     return list.some((p) => p.id === saved) ? saved! : list[0].id;
   });
-  const [inventory, setInventory] = useState<InventoryMap>(() => loadInventory());
-  const [records, setRecords] = useState<ConsumptionRecord[]>(() => loadRecords());
+  const [inventory, setInventory] = useState<InventoryMap>(() =>
+    loadInventory(loadAuthSession()?.user.id ?? null)
+  );
+  const [records, setRecords] = useState<ConsumptionRecord[]>(() =>
+    loadRecords(loadAuthSession()?.user.id ?? null)
+  );
+
+  // 控制仅在初始云拉取完成后才允许自动防抖推送，避免覆盖云端已有数据
+  const cloudHydratedRef = useRef(false);
+  const skipNextPushRef = useRef(false);
 
   const [screen, setScreen] = useState<'home' | 'detail'>('home');
   const [homeTab, setHomeTab] = useState<HomeTab>('gallery');
@@ -104,10 +136,165 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
-  useEffect(() => savePatterns(patterns), [patterns]);
-  useEffect(() => saveActivePatternId(activeId), [activeId]);
-  useEffect(() => saveInventory(inventory), [inventory]);
-  useEffect(() => saveRecords(records), [records]);
+  // 按当前用户空间自动持久化到本地
+  useEffect(() => savePatterns(patterns, currentUserId), [patterns, currentUserId]);
+  useEffect(() => saveActivePatternId(activeId, currentUserId), [activeId, currentUserId]);
+  useEffect(() => saveInventory(inventory, currentUserId), [inventory, currentUserId]);
+  useEffect(() => saveRecords(records, currentUserId), [records, currentUserId]);
+
+  /** 从云端拉取当前用户数据；若新账号云端为空则把本机数据首次上传 */
+  const syncFromCloud = useCallback(
+    async (session: AuthSession, migrateFromGuest = false) => {
+      setSyncState('syncing');
+      try {
+        const snap = await pullCloudData(session.token);
+        if (snap.empty) {
+          // 云端尚无数据：若有本地游客数据则平滑迁移上云，否则上传该账号初始数据
+          const seedPatterns =
+            migrateFromGuest && hasLocalGuestData()
+              ? loadPatterns(null)
+              : loadPatterns(session.user.id);
+          const seedInventory =
+            migrateFromGuest && hasLocalGuestData()
+              ? loadInventory(null)
+              : loadInventory(session.user.id);
+          const seedRecords =
+            migrateFromGuest && hasLocalGuestData()
+              ? loadRecords(null)
+              : loadRecords(session.user.id);
+
+          skipNextPushRef.current = true;
+          setPatterns(seedPatterns);
+          setActiveId(seedPatterns[0].id);
+          setInventory(seedInventory);
+          setRecords(seedRecords);
+
+          const ts = await pushCloudData(session.token, {
+            patterns: seedPatterns,
+            inventory: seedInventory,
+            records: seedRecords,
+          });
+          setLastSyncedAt(ts);
+        } else {
+          skipNextPushRef.current = true;
+          if (snap.patterns.length > 0) {
+            setPatterns(snap.patterns);
+            setActiveId((prev) =>
+              snap.patterns.some((p) => p.id === prev) ? prev : snap.patterns[0].id
+            );
+          }
+          setInventory(snap.inventory);
+          setRecords(snap.records);
+          setLastSyncedAt(snap.updatedAt || Date.now());
+        }
+        cloudHydratedRef.current = true;
+        setSyncState('synced');
+      } catch (err) {
+        if (err instanceof Error && err.message === 'AUTH_EXPIRED') {
+          saveAuthSession(null);
+          setAuthSession(null);
+          setShowAuthScreen(true);
+          showToast('登录已过期，请重新登录');
+        } else {
+          cloudHydratedRef.current = true;
+          setSyncState('error');
+        }
+      }
+    },
+    [showToast]
+  );
+
+  // 已登录状态下打开应用时自动拉取一次最新云端数据
+  useEffect(() => {
+    if (authSession) {
+      cloudHydratedRef.current = false;
+      syncFromCloud(authSession, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authSession?.user.id]);
+
+  // 数据变更后 1.2 秒防抖自动同步到云端
+  useEffect(() => {
+    if (!authSession || !cloudHydratedRef.current) return;
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      setSyncState('syncing');
+      try {
+        const ts = await pushCloudData(authSession.token, {
+          patterns,
+          inventory,
+          records,
+        });
+        setLastSyncedAt(ts);
+        setSyncState('synced');
+      } catch {
+        setSyncState('error');
+      }
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [patterns, inventory, records, authSession]);
+
+  // 手动立即同步
+  const handleManualSync = async () => {
+    if (!authSession) return;
+    setSyncState('syncing');
+    try {
+      const ts = await pushCloudData(authSession.token, {
+        patterns,
+        inventory,
+        records,
+      });
+      setLastSyncedAt(ts);
+      setSyncState('synced');
+      showToast('已同步到云端');
+    } catch (err) {
+      setSyncState('error');
+      showToast(err instanceof Error ? err.message : '云端同步失败');
+    }
+  };
+
+  // 登录或注册成功回调
+  const handleAuthSuccess = (session: AuthSession, isNewUser: boolean) => {
+    saveAuthSession(session);
+    saveGuestMode(false);
+    setGuestChosen(false);
+    setAuthSession(session);
+    setShowAuthScreen(false);
+    setScreen('home');
+    // 先加载该账号本地缓存，随后由 useEffect 触发云端合并/拉取
+    const localPats = loadPatterns(session.user.id);
+    setPatterns(localPats);
+    setActiveId(localPats[0].id);
+    setInventory(loadInventory(session.user.id));
+    setRecords(loadRecords(session.user.id));
+    if (isNewUser) {
+      syncFromCloud(session, true);
+    }
+    showToast(`欢迎，${session.user.username}`);
+  };
+
+  // 退出账号（切换到独立游客空间，绝不残留上一位用户的数据）
+  const handleLogout = async () => {
+    if (authSession) {
+      logoutAccount(authSession.token);
+    }
+    cloudHydratedRef.current = false;
+    saveAuthSession(null);
+    setAuthSession(null);
+    setAccountSheetOpen(false);
+    setScreen('home');
+    const guestPats = loadPatterns(null);
+    setPatterns(guestPats);
+    setActiveId(guestPats[0].id);
+    setInventory(loadInventory(null));
+    setRecords(loadRecords(null));
+    setShowAuthScreen(true);
+  };
 
   useEffect(() => {
     const toggleWakeLock = async () => {
@@ -430,6 +617,29 @@ export default function App() {
     }
   };
 
+  // 未登录且未选择游客离线体验时，展示极简登录/注册页
+  if (showAuthScreen && !authSession && !guestChosen) {
+    return (
+      <AuthScreen
+        onSuccess={handleAuthSuccess}
+        onContinueGuest={() => {
+          saveGuestMode(true);
+          setGuestChosen(true);
+          setShowAuthScreen(false);
+        }}
+      />
+    );
+  }
+
+  if (showAuthScreen && !authSession) {
+    return (
+      <AuthScreen
+        onSuccess={handleAuthSuccess}
+        onContinueGuest={() => setShowAuthScreen(false)}
+      />
+    );
+  }
+
   return (
     <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#f4f5f7]">
       {screen === 'home' ? (
@@ -439,6 +649,9 @@ export default function App() {
               <PatternGalleryView
                 patterns={patterns}
                 inventory={inventory}
+                username={authSession?.user.username ?? null}
+                synced={syncState === 'synced'}
+                onOpenAccount={() => setAccountSheetOpen(true)}
                 onOpenPattern={handleOpenPattern}
                 onPickImageFile={(file) => setImportState({ open: true, file })}
                 onCreateBlank={handleCreateBlank}
@@ -610,6 +823,21 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* 账号与云同步底部面板 */}
+      <AccountSheet
+        open={accountSheetOpen}
+        user={authSession?.user ?? null}
+        syncState={syncState}
+        lastSyncedAt={lastSyncedAt}
+        onSyncNow={handleManualSync}
+        onOpenLogin={() => {
+          setAccountSheetOpen(false);
+          setShowAuthScreen(true);
+        }}
+        onLogout={handleLogout}
+        onClose={() => setAccountSheetOpen(false)}
+      />
 
       {/* 「··· 更多」底部操作面板 */}
       {moreMenuOpen && (
@@ -803,7 +1031,7 @@ export default function App() {
         </div>
       )}
 
-      {/* 三模式导入页 */}
+      {/* 两档导入页 */}
       <ImportModal
         open={importState.open}
         initialFile={importState.file}

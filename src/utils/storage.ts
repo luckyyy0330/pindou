@@ -1,12 +1,15 @@
 import { BeadPattern, ConsumptionRecord, InventoryMap } from '../types/bead';
 import { createSamplePattern } from '../data/palettes';
 
-const KEYS = {
-  PATTERNS: 'pindou_studio_patterns_v1',
-  ACTIVE_ID: 'pindou_studio_active_id_v1',
-  INVENTORY: 'pindou_studio_inventory_v1',
-  RECORDS: 'pindou_studio_records_v1',
-};
+export interface AuthUser {
+  id: string;
+  username: string;
+}
+
+export interface AuthSession {
+  token: string;
+  user: AuthUser;
+}
 
 export interface AppBackupData {
   version: 1;
@@ -16,9 +19,56 @@ export interface AppBackupData {
   records: ConsumptionRecord[];
 }
 
-export function loadPatterns(): BeadPattern[] {
+const AUTH_SESSION_KEY = 'pindou_studio_auth_session_v1';
+const GUEST_SKIP_KEY = 'pindou_studio_guest_mode_v1';
+
+/** 根据当前用户 ID 生成严格隔离的存储键（游客沿用原有键，无缝保留旧数据） */
+function scopedKey(base: string, userId?: string | null): string {
+  if (!userId) return `pindou_studio_${base}_v1`;
+  return `pindou_studio_${userId}_${base}_v1`;
+}
+
+export function loadAuthSession(): AuthSession | null {
   try {
-    const raw = localStorage.getItem(KEYS.PATTERNS);
+    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AuthSession;
+    if (parsed?.token && parsed?.user?.id) return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAuthSession(session: AuthSession | null): void {
+  try {
+    if (!session) localStorage.removeItem(AUTH_SESSION_KEY);
+    else localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadGuestMode(): boolean {
+  try {
+    return localStorage.getItem(GUEST_SKIP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveGuestMode(enabled: boolean): void {
+  try {
+    if (enabled) localStorage.setItem(GUEST_SKIP_KEY, '1');
+    else localStorage.removeItem(GUEST_SKIP_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadPatterns(userId?: string | null): BeadPattern[] {
+  try {
+    const raw = localStorage.getItem(scopedKey('patterns', userId));
     if (!raw) return [createSamplePattern()];
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
@@ -30,35 +80,42 @@ export function loadPatterns(): BeadPattern[] {
   }
 }
 
-export function savePatterns(patterns: BeadPattern[]): void {
+export function hasLocalGuestData(): boolean {
   try {
-    localStorage.setItem(KEYS.PATTERNS, JSON.stringify(patterns));
+    return localStorage.getItem(scopedKey('patterns', null)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function savePatterns(patterns: BeadPattern[], userId?: string | null): void {
+  try {
+    localStorage.setItem(scopedKey('patterns', userId), JSON.stringify(patterns));
   } catch (e) {
     console.warn('保存图纸失败（可能超过本地存储配额）:', e);
   }
 }
 
-export function loadActivePatternId(): string | null {
+export function loadActivePatternId(userId?: string | null): string | null {
   try {
-    return localStorage.getItem(KEYS.ACTIVE_ID);
+    return localStorage.getItem(scopedKey('active_id', userId));
   } catch {
     return null;
   }
 }
 
-export function saveActivePatternId(id: string): void {
+export function saveActivePatternId(id: string, userId?: string | null): void {
   try {
-    localStorage.setItem(KEYS.ACTIVE_ID, id);
+    localStorage.setItem(scopedKey('active_id', userId), id);
   } catch {
     // ignore
   }
 }
 
-export function loadInventory(): InventoryMap {
+export function loadInventory(userId?: string | null): InventoryMap {
   try {
-    const raw = localStorage.getItem(KEYS.INVENTORY);
+    const raw = localStorage.getItem(scopedKey('inventory', userId));
     if (!raw) {
-      // 给初次使用者预设几个常用基础色的示范库存，方便体验缺口提示
       return { H7: 500, H2: 500, A9: 300, A6: 300, E3: 200 };
     }
     return JSON.parse(raw) ?? {};
@@ -67,17 +124,17 @@ export function loadInventory(): InventoryMap {
   }
 }
 
-export function saveInventory(inventory: InventoryMap): void {
+export function saveInventory(inventory: InventoryMap, userId?: string | null): void {
   try {
-    localStorage.setItem(KEYS.INVENTORY, JSON.stringify(inventory));
+    localStorage.setItem(scopedKey('inventory', userId), JSON.stringify(inventory));
   } catch {
     // ignore
   }
 }
 
-export function loadRecords(): ConsumptionRecord[] {
+export function loadRecords(userId?: string | null): ConsumptionRecord[] {
   try {
-    const raw = localStorage.getItem(KEYS.RECORDS);
+    const raw = localStorage.getItem(scopedKey('records', userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -86,9 +143,9 @@ export function loadRecords(): ConsumptionRecord[] {
   }
 }
 
-export function saveRecords(records: ConsumptionRecord[]): void {
+export function saveRecords(records: ConsumptionRecord[], userId?: string | null): void {
   try {
-    localStorage.setItem(KEYS.RECORDS, JSON.stringify(records));
+    localStorage.setItem(scopedKey('records', userId), JSON.stringify(records));
   } catch {
     // ignore
   }

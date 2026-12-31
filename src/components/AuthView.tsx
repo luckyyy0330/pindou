@@ -6,10 +6,17 @@ import {
   Loader2,
   LogOut,
   RefreshCw,
+  Server,
   User,
   X,
 } from 'lucide-react';
-import { loginAccount, registerAccount } from '../utils/cloudApi';
+import {
+  getApiBase,
+  getCustomApiBase,
+  loginAccount,
+  registerAccount,
+  setCustomApiBase,
+} from '../utils/cloudApi';
 import { AuthSession, AuthUser } from '../utils/storage';
 
 interface AuthScreenProps {
@@ -26,6 +33,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess, onContinueGue
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [serverOpen, setServerOpen] = useState(false);
+  const [serverDraft, setServerDraft] = useState(() => getCustomApiBase() || getApiBase());
+  const [serverSavedTip, setServerSavedTip] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,14 +148,59 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSuccess, onContinueGue
         </form>
       </div>
 
-      {/* 免登录本地体验入口 */}
-      <button
-        type="button"
-        onClick={onContinueGuest}
-        className="mt-5 text-xs font-semibold text-slate-400 hover:text-slate-700"
-      >
-        先不登录，仅在本机离线使用 →
-      </button>
+      {/* 底部：免登录离线入口 + 切换云端服务器地址 */}
+      <div className="mt-5 flex flex-col items-center gap-2.5 w-full max-w-sm">
+        <button
+          type="button"
+          onClick={onContinueGuest}
+          className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+        >
+          先不登录，仅在本机离线使用 →
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setServerOpen((v) => !v);
+            setServerSavedTip(null);
+          }}
+          className="flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-slate-600"
+        >
+          <Server className="h-3 w-3" />
+          切换云端服务器地址
+        </button>
+
+        {serverOpen && (
+          <div className="soft-card w-full rounded-2xl p-3.5 space-y-2 text-xs">
+            <div className="text-[11px] font-semibold text-slate-500">
+              云端服务器网址（如 EdgeOne Pages 国内直连域名，留空用默认）
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={serverDraft}
+                onChange={(e) => setServerDraft(e.target.value)}
+                placeholder="https://xxx.edgeone.app"
+                className="flex-1 rounded-xl bg-slate-100 px-3 py-2 font-mono text-xs text-slate-900 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setCustomApiBase(serverDraft);
+                  setServerSavedTip('已保存新服务器地址，可直接登录或注册');
+                  setError(null);
+                }}
+                className="shrink-0 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-bold text-white"
+              >
+                保存
+              </button>
+            </div>
+            {serverSavedTip && (
+              <div className="text-[11px] font-medium text-emerald-600">{serverSavedTip}</div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

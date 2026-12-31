@@ -1,6 +1,7 @@
 import { MARD_291 } from '../data/palettes';
 import { parseUsageTextToMap } from './legendOcr';
 import { loadAuthSession } from './storage';
+import { apiUrl } from './cloudApi';
 
 const AI_CONFIG_KEY = 'pindou_studio_ai_vision_config_v1';
 const VALID_MARD_SET = new Set(MARD_291.map((c) => c.code.toUpperCase()));
@@ -151,9 +152,8 @@ export async function recognizePatternWithAi(
 ): Promise<{ title?: string; usage: Record<string, number> }> {
   const dataUrl = imageToVisionDataUrl(image, 1400);
 
-  // 1. 优先尝试云端免 Key 转发接口（自动携带登录 Token）
-  const apiBase = (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/+$/, '') ?? '';
-  const proxyUrl = `${apiBase}/api/recognize`;
+  // 1. 优先尝试云端免 Key 转发接口（自动携带登录 Token，兼容用户切换的服务器地址）
+  const proxyUrl = apiUrl('/api/recognize');
   const session = loadAuthSession();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (session?.token) {

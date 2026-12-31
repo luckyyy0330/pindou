@@ -421,6 +421,42 @@ async function handleRecognize(request, context, kv) {
   }
 }
 
+const DEFAULT_UPSTREAM_BASE = 'https://pindou.paristsutsuiusem.workers.dev';
+
+/** 未绑定 EdgeOne KV 时，自动通过云端高速转发到已就绪的 Cloudflare Worker + D1 后端 */
+async function proxyToCloudflareBackend(request, context, url) {
+  const upstreamBase = (getEnvVar(context, 'UPSTREAM_API_BASE').trim() || DEFAULT_UPSTREAM_BASE).replace(
+    /\/+$/,
+    ''
+  );
+  const targetUrl = `${upstreamBase}${url.pathname}${url.search}`;
+
+  const headers = new Headers();
+  const contentType = request.headers.get('Content-Type');
+  if (contentType) headers.set('Content-Type', contentType);
+  const auth = request.headers.get('Authorization');
+  if (auth) headers.set('Authorization', auth);
+
+  const hasBody = request.method !== 'GET' && request.method !== 'HEAD';
+  const body = hasBody ? await request.arrayBuffer() : undefined;
+
+  const upstreamRes = await fetch(targetUrl, {
+    method: request.method,
+    headers,
+    body,
+  });
+
+  const respHeaders = new Headers(CORS_HEADERS);
+  const respContentType = upstreamRes.headers.get('Content-Type');
+  respHeaders.set('Content-Type', respContentType || 'application/json; charset=UTF-8');
+
+  const respBody = await upstreamRes.arrayBuffer();
+  return new Response(respBody, {
+    status: upstreamRes.status,
+    headers: respHeaders,
+  });
+}
+
 export async function onRequest(context) {
   const { request } = context;
 
@@ -432,6 +468,11 @@ export async function onRequest(context) {
   const kv = getKv(context);
 
   try {
+    // 若 EdgeOne KV 尚未审批/绑定，直接透传至已就绪的 Cloudflare Worker + D1 后端（零等待）
+    if (!kv) {
+      return await proxyToCloudflareBackend(request, context, url);
+    }
+
     if (url.pathname.startsWith('/api/auth/')) {
       return await handleAuth(url.pathname, request, kv);
     }

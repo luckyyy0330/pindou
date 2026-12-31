@@ -1,7 +1,7 @@
 import { MARD_291 } from '../data/palettes';
 import { parseUsageTextToMap } from './legendOcr';
 import { loadAuthSession } from './storage';
-import { apiUrl } from './cloudApi';
+import { apiUrl, getApiBase } from './cloudApi';
 
 const AI_CONFIG_KEY = 'pindou_studio_ai_vision_config_v1';
 const VALID_MARD_SET = new Set(MARD_291.map((c) => c.code.toUpperCase()));
@@ -155,10 +155,13 @@ export async function recognizePatternWithAi(
   // 1. 优先尝试云端免 Key 转发接口（自动携带登录 Token，兼容用户切换的服务器地址）
   const proxyUrl = apiUrl('/api/recognize');
   const session = loadAuthSession();
+  const hasLocalKey = Boolean(localConfig.apiKey.trim());
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (session?.token) {
     headers.Authorization = `Bearer ${session.token}`;
   }
+
+  let cloudErrorMsg: string | null = null;
 
   try {
     const proxyRes = await fetch(proxyUrl, {
@@ -172,22 +175,30 @@ export async function recognizePatternWithAi(
       if (json.content) {
         return parseModelContent(json.content);
       }
+      cloudErrorMsg = '云端识图返回为空，请重试';
     } else if (proxyRes.status === 401) {
       const errJson = (await proxyRes.json().catch(() => null)) as { message?: string } | null;
-      throw new Error(errJson?.message || '云端识图失败：请先登录账号后再使用');
-    } else if (proxyRes.status !== 404 && proxyRes.status !== 503 && proxyRes.status !== 405) {
-      // 服务端已配置但模型调用报错，直接反馈给用户
+      cloudErrorMsg = errJson?.message || '请先登录账号后再使用云端免 Key 识图';
+    } else if (proxyRes.status === 503) {
       const errJson = (await proxyRes.json().catch(() => null)) as { message?: string } | null;
-      throw new Error(errJson?.message || `云端识图失败 (${proxyRes.status})`);
+      cloudErrorMsg =
+        errJson?.message || '云端尚未配置 VISION_API_KEY（请先在云端后台添加，或点右侧齿轮填自己的 Key）';
+    } else if (proxyRes.status !== 404 && proxyRes.status !== 405) {
+      const errJson = (await proxyRes.json().catch(() => null)) as { message?: string } | null;
+      cloudErrorMsg = errJson?.message || `云端识图失败 (${proxyRes.status})`;
     }
-  } catch (err) {
-    if (err instanceof Error && (err.message.includes('云端识图失败') || err.message.includes('请先登录'))) {
-      throw err;
-    }
+  } catch {
+    const target = getApiBase() || window.location.origin;
+    cloudErrorMsg = `无法连接云端服务器 (${target})，请检查网络或在登录页切换服务器地址`;
   }
 
-  // 2. 回退：使用用户本地配置的 API Key 直连
-  if (!localConfig.apiKey.trim()) {
+  // 若云端明确返回错误且用户未填本地 Key，直接如实反馈，不再误导性地自动弹填 Key 框
+  if (cloudErrorMsg && !hasLocalKey) {
+    throw new Error(cloudErrorMsg);
+  }
+
+  // 2. 回退：仅本地开发无后端（404/405）或用户主动在本地填了 Key 时，走本地直连
+  if (!hasLocalKey) {
     throw new Error('NEED_CONFIG');
   }
   if (!localConfig.endpoint.trim() || !localConfig.model.trim()) {
@@ -199,26 +210,35 @@ export async function recognizePatternWithAi(
 2. 如无统计表，请根据网格内色号统计每个色号的颗数。
 3. 严格只返回 JSON：{"title":"2-8字中文名","items":[{"code":"H7","count":55}]}`;
 
-  const response = await fetch(localConfig.endpoint.trim(), {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${localConfig.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: localConfig.model.trim(),
-      temperature: 0.1,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'text', text: prompt },
-            { type: 'image_url', image_url: { url: dataUrl } },
-          ],
-        },
-      ],
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(localConfig.endpoint.trim(), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${localConfig.apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: localConfig.model.trim(),
+        temperature: 0.1,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: prompt },
+              { type: 'image_url', image_url: { url: dataUrl } },
+            ],
+          },
+        ],
+      }),
+    });
+  } catch {
+    throw new Error(
+      cloudErrorMsg
+        ? `${cloudErrorMsg}；本地直连也失败（请检查网络或重新安装最新版 APK）`
+        : '直连视觉模型失败（请检查网络、接口地址或重新安装最新版 APK）'
+    );
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');

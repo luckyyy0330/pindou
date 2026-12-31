@@ -468,8 +468,13 @@ export async function onRequest(context) {
   const kv = getKv(context);
 
   try {
-    // 若 EdgeOne KV 尚未审批/绑定，直接透传至已就绪的 Cloudflare Worker + D1 后端（零等待）
+    // 若 EdgeOne KV 尚未审批/绑定：
+    // 1. /api/recognize 若在 EdgeOne 环境变量配了 VISION_API_KEY，直接由国内边缘节点请求视觉模型（免绕路）
+    // 2. 其余请求（以及未在 EdgeOne 配 Key 时的识图）自动透传至 Cloudflare Worker + D1 后端
     if (!kv) {
+      if (url.pathname === '/api/recognize' && getEnvVar(context, 'VISION_API_KEY').trim()) {
+        return await handleRecognize(request, context, null);
+      }
       return await proxyToCloudflareBackend(request, context, url);
     }
 

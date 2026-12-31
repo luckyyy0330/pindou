@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       api_base:
-        description: '可选：Cloudflare 云端地址（如 https://pindou.paristsutsuiusem.workers.dev）'
+        description: '可选：云端服务器地址（默认腾讯云 EdgeOne 国内直连地址）'
         required: false
         default: ''
 
@@ -42,7 +42,7 @@ jobs:
 
       - name: Build web bundle
         env:
-          VITE_API_BASE: ${{ github.event.inputs.api_base || vars.VITE_API_BASE || 'https://pindou.paristsutsuiusem.workers.dev' }}
+          VITE_API_BASE: ${{ github.event.inputs.api_base || vars.VITE_API_BASE || 'https://pindou-dpjzlx6k4tgt.edgeone.dev' }}
         run: npm run build
 
       - name: Sync Capacitor Android project
